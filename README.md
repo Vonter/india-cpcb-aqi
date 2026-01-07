@@ -1,13 +1,16 @@
 # india-cpcb-aqi
 
-Dataset of hourly, station-level AQI measurements in India. Sourced from the [Central Pollution Control Board (CPCB) AQI Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/aqi-repository).
+Dataset of 15-minutely air quality and hourly AQI measurements in India. Sourced from the [Central Pollution Control Board (CPCB) Data Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/caaqm-data-repository) and [Central Pollution Control Board (CPCB) AQI Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/aqi-repository).
 
-Explore the dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Fcpcb-aqi.parquet).
+Explore a subset of the 15-minutely, station-level air quality measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%latest-air-quality.parquet).
+
+Explore the hourly, station-level AQI measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%cpcb-aqi.parquet).
 
 ## Data
 
-* [cpcb-aqi.parquet](data/cpcb-aqi.parquet): Hourly, station-level AQI measurements, as Parquet file.
+* The data for 15-minute interval, station-level air quality measurements is available as Parquet and compressed CSV files on the [Releases](https://github.com/Vonter/india-cpcb-aqi/releases) page.
 * [cpcb-aqi.csv.gz](data/cpcb-aqi.csv.gz): Hourly, station-level AQI measurements, as compressed CSV file.
+* [cpcb-aqi.parquet](data/cpcb-aqi.parquet): Hourly, station-level AQI measurements, as Parquet file.
 
 For more details, refer to the [DATA.md](DATA.md).
 
@@ -19,9 +22,8 @@ For more details, refer to the [DATA.md](DATA.md).
 
 ## Scripts
 
-- [fetch.py](fetch.py) Fetches the list of XLSX files containing AQI data
-- [download.py](download.py) Downloads the XLSX files containing AQI data
-- [parse.py](parse.py): Parses the XLSX files to generate the Parquet and compressed CSV dataset
+- [fetch.py](fetch.py) Fetches the CSV files containing 15-minutely air quality data and hourly AQI data
+- [parse.py](parse.py): Parses the CSV files to generate the Parquet and compressed CSV dataset
 
 ## License
 
@@ -45,15 +47,16 @@ As long as you:
 Ensure that `python` and the required dependencies in `requirements.txt` are installed.
 
 ```
-# Fetch the list of XLSX files
+# Fetch the CSV files
 python fetch.py
 
-# Download the XLSX files
-python download.py
-
-# Parse the XLSX files
+# Parse the CSV files
 python parse.py
 ```
+
+## TODO
+
+- Interactive visualization website
 
 ## Credits
 
