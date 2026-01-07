@@ -2,9 +2,9 @@
 
 Dataset of 15-minutely air quality and hourly AQI measurements in India. Sourced from the [Central Pollution Control Board (CPCB) Data Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/caaqm-data-repository) and [Central Pollution Control Board (CPCB) AQI Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/aqi-repository).
 
-Explore a subset of the 15-minutely, station-level air quality measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%latest-air-quality.parquet).
+Explore a subset of the 15-minutely, station-level air quality measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Flatest-air-quality.parquet).
 
-Explore the hourly, station-level AQI measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%cpcb-aqi.parquet).
+Explore the hourly, station-level AQI measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Fcpcb-aqi.parquet).
 
 ## Data
 
