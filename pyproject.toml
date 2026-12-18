@@ -1,0 +1,12 @@
+[project]
+name = "india-cpcb-aqi"
+version = "0.1.0"
+description = "Dataset of CPCB air quality measurements and Air Quality Index reports for India."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "openpyxl>=3.0.0",
+    "polars>=1.5.0",
+    "pyarrow>=5.0.0",
+    "requests>=2.25.0",
+]

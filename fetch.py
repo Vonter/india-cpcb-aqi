@@ -1,310 +1,319 @@
 #!/usr/bin/env python3
-"""Fetch CPCB air quality data (raw measurements or AQI) from Indian air quality stations."""
+"""Fetch CPCB measurement CSVs and station and city AQI workbooks."""
+
 import argparse
-import base64
-import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+import io
 import logging
-import sys
+import os
 import time
-import zipfile
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set
 from urllib.parse import quote
+import zipfile
 
+import openpyxl
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-logger = logging.getLogger(__name__)
+from common import (
+    DATASETS,
+    FIRST_HOURLY_AQI_YEAR,
+    HOURS,
+    MANIFESTS,
+    STATIONS,
+    archive_member,
+    checksum,
+    city_locations,
+    find_daily_aqi_header,
+    load_stations,
+    read_json,
+    update_archive,
+    write_json,
+)
 
-ALL_STATIONS_URL = "https://airquality.cpcb.gov.in/dataRepository/all_india_stationlist"
-FILE_PATH_URL = "https://airquality.cpcb.gov.in/dataRepository/file_Path"
-DOWNLOAD_BASE_URL = "https://airquality.cpcb.gov.in/dataRepository/download_file"
-
-
-@dataclass(frozen=True)
-class DataTypeConfig:
-    """Configuration for a data type (raw or AQI)."""
-    frequency: str
-    api_type: str
-    file_ext: str
-    zip_suffix: str
-
-
-DATA_TYPE_CONFIGS = {
-    "raw": DataTypeConfig("15min", "raw", ".csv", ""),
-    "aqi": DataTypeConfig("daily", "stationLevel", ".xls", "_aqi"),
-}
+BASE_URL = "https://airquality.cpcb.gov.in"
+REPOSITORY = BASE_URL + "/caaqms-common/dataRepository/"
+STATION_URL = (
+    BASE_URL + "/projectworkflow/client/custom/query/get-site-station-master-data-list/data"
+)
+LIVE_STATIONS_URL = BASE_URL + "/caaqms/iit_rss_feed_with_coordinates"
+log = logging.getLogger(__name__)
 
 
 class CPCBClient:
-    """Client for interacting with CPCB data repository APIs."""
-
-    def __init__(self) -> None:
+    def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0",
-            "Accept": "q=0.8;application/json;q=0.9",
-            "Accept-Language": "en-US,en;q=0.5",
-            "Accept-Encoding": "gzip, deflate, br, zstd",
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        })
+        retry = Retry(
+            total=3,
+            backoff_factor=1,
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=["GET", "POST"],
+        )
+        self.session.mount("https://", HTTPAdapter(max_retries=retry))
 
-    def fetch_stations_list(self, out_path: Path = Path("stations.json")) -> Dict[str, Any]:
-        """Fetch station list from CPCB API and save to JSON."""
-        logger.info("Fetching station list from CPCB API...")
+    def close(self):
+        self.session.close()
+
+    def stations(self):
+        token = os.environ.get("CPCB_TOKEN")
+        if not token:
+            log.warning("Using %s and the public live feed; set CPCB_TOKEN for the station master", STATIONS)
+            return self.stations_from_cache_and_feed()
+        response = self.session.get(
+            STATION_URL,
+            params={"page": -1, "perPage": -1},
+            headers={"Authorization": token},
+            timeout=60,
+        )
+        response.raise_for_status()
+        current = response.json()
+        if not isinstance(current, list) or not current:
+            raise ValueError("Invalid station inventory")
+        # Keep retired station IDs from the local catalog.
+        merged = {s["station_id"]: s for s in read_json(STATIONS, [])}
+        for row in current:
+            station = {key: row[key] for key in ["station_id", "station_name", "state", "city"]}
+            merged[station["station_id"]] = station
+        if any(
+            not all(row.get(key) for key in ["station_id", "station_name", "state", "city"])
+            for row in merged.values()
+        ):
+            raise ValueError("Incomplete station metadata")
+        write_json(STATIONS, list(merged.values()))
+        return load_stations(STATIONS)
+
+    def stations_from_cache_and_feed(self):
+        stations = load_stations(STATIONS)
+        known = {station["station_id"] for station in stations}
         try:
-            resp = self.session.post(ALL_STATIONS_URL, data="e30=", timeout=30)
-            resp.raise_for_status()
-            decoded = base64.b64decode(resp.text).decode("utf-8")
-            data = json.loads(decoded)
-            out_path.write_text(decoded, encoding="utf-8")
-            logger.info("Station list saved to %s", out_path)
-            return data
-        except Exception as e:
-            logger.error("Error fetching station list: %s", e)
-            raise
+            response = self.session.get(LIVE_STATIONS_URL, timeout=30)
+            response.raise_for_status()
+            public = [
+                {
+                    "station_id": site["siteId"],
+                    "station_name": site["stationName"],
+                    "state": state["stateId"],
+                    "city": city.get("cityName") or city["cityId"],
+                }
+                for state in response.json()["country"]
+                for city in state["citiesInState"]
+                for site in city["stationsInCity"]
+            ]
+        except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+            log.warning("Could not refresh the public live station feed: %s", error)
+            return stations
+        for station in public:
+            if all(station.values()) and station["station_id"] not in known:
+                stations.append(station)
+                known.add(station["station_id"])
+        return stations
 
-    @staticmethod
-    def _build_payload(
-        station_id: str,
-        station_name: str,
-        config: DataTypeConfig,
-        state: str = "",
-        city: str = "",
-        year: str = "",
-    ) -> str:
-        """Build base64-encoded payload for file_Path endpoint."""
-        payload = {
-            "station_id": station_id,
-            "station_name": station_name,
-            "state": state,
-            "city": city,
-            "frequency": config.frequency,
-            "dataType": config.api_type,
-        }
-        if year:
-            payload["year"] = year
-        return base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+    def files(self, station, kind, year=None):
+        dataset = DATASETS[kind]
+        payload = {key: station[key] for key in ["station_id", "station_name"]}
+        payload.update(state="", city="", frequency=dataset.frequency, dataType=dataset.api_type)
+        if dataset.is_city:
+            payload.update(station_id="", station_name="", state=station["state"], city=station["city"])
+        if year is not None:
+            payload["year"] = str(year)
+        time.sleep(0.1)
+        response = self.session.post(REPOSITORY + "file-path", json=payload, timeout=60)
+        response.raise_for_status()
+        result = response.json()
+        if result.get("status") != "success" or not isinstance(result.get("data"), list):
+            raise ValueError(f'Invalid file listing for {station["station_id"]}: {result}')
+        return result["data"]
 
-    def fetch_station_file_list(
-        self,
-        station_id: str,
-        station_name: str,
-        config: DataTypeConfig,
-        state: str = "",
-        city: str = "",
-        year: str = "",
-    ) -> List[Dict[str, Any]]:
-        """Fetch file list for a station."""
-        payload = self._build_payload(station_id, station_name, config, state, city, year)
-        time.sleep(1)  # Be polite
-
-        try:
-            resp = self.session.post(FILE_PATH_URL, data=payload, timeout=30)
-            resp.raise_for_status()
-            data = json.loads(base64.b64decode(resp.text).decode("utf-8"))
-
-            if data.get("status") != "success":
-                logger.warning("file_Path returned non-success for %s: %s", station_id, data.get("status"))
-                return []
-
-            entries = data.get("data", [])
-            if not isinstance(entries, list):
-                logger.warning("Unexpected data structure for %s: %r", station_id, entries)
-                return []
-            return entries
-        except Exception as e:
-            logger.error("Error calling file_Path for %s: %s", station_id, e)
-            return []
-
-    @staticmethod
-    def _get_zip_path(station_id: str, config: DataTypeConfig) -> Path:
-        """Get path to station zip archive."""
-        raw_dir = Path("raw")
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        return raw_dir / f"{station_id}{config.zip_suffix}.zip"
-
-    @staticmethod
-    def _get_existing_years(zip_path: Path, config: DataTypeConfig) -> Set[str]:
-        """Get set of years already in zip archive."""
-        if not zip_path.exists():
-            return set()
-
-        years = set()
-        try:
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                for name in zf.namelist():
-                    if name.lower().endswith(config.file_ext):
-                        stem = Path(name).stem
-                        if stem.isdigit():
-                            years.add(stem)
-        except zipfile.BadZipFile:
-            logger.error("Corrupted zip file: %s", zip_path)
-        return years
-
-    def _download_file(self, filepath: str, max_retries: int = 3) -> bytes | None:
-        """Download file content with retries."""
-        url = f"{DOWNLOAD_BASE_URL}?file_name={quote(filepath)}"
-
-        for attempt in range(max_retries):
+    def download(self, filepath, layout="monthly-aqi"):
+        for attempt in range(3):
             try:
-                logger.info("Downloading %s (attempt %d/%d)", filepath, attempt + 1, max_retries)
-                with self.session.get(url, stream=True, timeout=60) as resp:
-                    resp.raise_for_status()
-                    return b"".join(resp.iter_content(chunk_size=8192))
-            except requests.exceptions.RequestException as e:
-                if attempt == max_retries - 1:
-                    logger.error("All download attempts failed for %s", filepath)
-                    return None
-                logger.warning("Download attempt %d/%d failed for %s: %s", attempt + 1, max_retries, filepath, e)
+                response = self.session.get(
+                    REPOSITORY + "get-download-link?file_name=" + quote(filepath, safe="/"),
+                    timeout=60,
+                )
+                response.raise_for_status()
+                token = response.text.strip()
+                if not token or token.startswith(("<", "{", '"')):
+                    raise ValueError("Invalid download token")
+                # The portal returns a URL-encoded token; do not encode it twice.
+                with self.session.get(
+                    REPOSITORY + "download-excel-fileEnc?file_name=" + token, timeout=120
+                ) as response:
+                    response.raise_for_status()
+                    content = response.content
+                if not content:
+                    raise ValueError("Empty download")
+                if filepath.lower().endswith(".csv"):
+                    if not content.removeprefix(b"\xef\xbb\xbf").startswith(b"Timestamp,"):
+                        raise ValueError("Expected a measurement CSV")
+                else:
+                    workbook = openpyxl.load_workbook(
+                        io.BytesIO(content), read_only=True, data_only=True
+                    )
+                    try:
+                        if layout == "daily-aqi":
+                            find_daily_aqi_header(iter(workbook.worksheets[0].values))
+                            valid = len(workbook.worksheets) == 1 or workbook.sheetnames == [
+                                "AQI", "Prominent Parameters",
+                            ]
+                        else:
+                            header = [
+                                str(value).strip()
+                                for value in next(workbook.worksheets[0].values, ())
+                            ]
+                            header = [value + ":00" if len(value) == 5 else value for value in header]
+                            valid = len(workbook.worksheets) == 1 and header == ["Date"] + HOURS
+                        if not valid:
+                            raise ValueError(f"Unexpected AQI workbook layout: {filepath}")
+                    finally:
+                        workbook.close()
+                return content
+            except (requests.RequestException, ValueError, zipfile.BadZipFile):
+                if attempt == 2:
+                    raise
                 time.sleep(2**attempt)
-        return None
-
-    def download_entries_to_zip(
-        self,
-        entries: Iterable[Dict[str, Any]],
-        station_id: str,
-        config: DataTypeConfig,
-    ) -> tuple[int, int]:
-        """Download files for a station into a zip archive."""
-        zip_path = self._get_zip_path(station_id, config)
-        existing_years = self._get_existing_years(zip_path, config)
-        attempted = downloaded = 0
-
-        with zipfile.ZipFile(zip_path, "a", compression=zipfile.ZIP_DEFLATED) as zf:
-            for entry in entries:
-                filepath = entry.get("filepath")
-                year = str(entry.get("year", "unknown"))
-
-                if not filepath:
-                    logger.warning("Missing filepath in entry for %s: %r", station_id, entry)
-                    continue
-
-                attempted += 1
-                if year in existing_years:
-                    logger.info("Skipping year %s for %s (already downloaded)", year, station_id)
-                    continue
-
-                content = self._download_file(filepath)
-                if content is None:
-                    continue
-
-                zf.writestr(f"{year}{config.file_ext}", content)
-                logger.info("Stored year %s for %s in %s", year, station_id, zip_path)
-                downloaded += 1
-                existing_years.add(year)
-
-        return attempted, downloaded
+        raise RuntimeError("Download retries exhausted")
 
 
-def iter_all_stations(stations_data: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Flatten stations structure into a list of station dicts."""
-    dropdown = stations_data.get("dropdown", {})
-    stations_by_city = dropdown.get("stations", {})
-    cities_by_state = dropdown.get("cities", {})
+def fetch_station(station, kind, years=None, refresh=False, refresh_years=()):
+    client = CPCBClient()
+    sid = station["station_id"]
+    archive = DATASETS[kind].directory / f"{sid}.zip"
+    layout = DATASETS[kind].layout
+    aqi_years = []
+    if layout == "monthly-aqi":
+        aqi_years = list(years or range(FIRST_HOURLY_AQI_YEAR, datetime.now().year + 1))
+    try:
+        entries = []
+        for year in aqi_years or [None]:
+            entries.extend(
+                dict(entry, year=str(year)) if year else entry
+                for entry in client.files(station, kind, year)
+            )
+        if years:
+            entries = [e for e in entries if int(e["year"]) in years]
+        members = [archive_member(kind, e) for e in entries]
+        if len(set(members)) != len(members):
+            raise ValueError(f"Duplicate file listing for {sid}")
+        files, updates = [], {}
+        cached = zipfile.ZipFile(archive) if archive.exists() else None
+        try:
+            existing = set(cached.namelist()) if cached else set()
+            for entry, member in zip(entries, members):
+                if member in existing and not refresh and int(entry["year"]) not in refresh_years:
+                    content = cached.read(member)
+                else:
+                    content = (
+                        client.download(entry["filepath"], layout)
+                        if layout == "daily-aqi"
+                        else client.download(entry["filepath"])
+                    )
+                    updates[member] = content
+                files.append(
+                    {
+                        **entry,
+                        "member": member,
+                        "archive": str(archive),
+                        "sha256": checksum(content),
+                        "bytes": len(content),
+                    }
+                )
+        finally:
+            if cached:
+                cached.close()
+        if updates:
+            update_archive(archive, updates)
+        result = {
+            "station": station,
+            "files": files,
+            "listed_files": len(entries),
+            "years_queried": aqi_years,
+        }
+        write_json(MANIFESTS / kind / f"{sid}.json", result)
+        return result
+    finally:
+        client.close()
 
-    # Build city->state mapping
-    city_state = {c["value"]: state for state, city_list in cities_by_state.items() for c in city_list}
 
-    # Build station list
-    stations = []
-    for city, station_list in stations_by_city.items():
-        state = city_state.get(city, "")
-        stations.extend({
-            "station_id": s["value"],
-            "station_name": s["label"],
-            "city": city,
-            "state": state,
-        } for s in station_list)
+def fetch_dataset(
+    stations, kind, years=None, station_ids=None, workers=4, refresh=False, refresh_years=()
+):
+    selected = [s for s in stations if not station_ids or s["station_id"] in station_ids]
+    if station_ids and set(station_ids) - {s["station_id"] for s in selected}:
+        raise ValueError("Unknown station ID")
+    results, failures = [], []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(fetch_station, s, kind, years, refresh, refresh_years): s["station_id"]
+            for s in selected
+        }
+        for future in as_completed(futures):
+            sid = futures[future]
+            try:
+                result = future.result()
+                results.append(result)
+                log.info(
+                    "%s: %s, %d files (%d/%d stations)",
+                    kind,
+                    sid,
+                    len(result["files"]),
+                    len(results),
+                    len(selected),
+                )
+            except Exception as error:
+                failures.append({"station_id": sid, "error": str(error)})
+                log.error("%s: %s failed: %s", kind, sid, error)
+    manifest = {
+        "kind": kind,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "station_count": len(selected),
+        "stations": results,
+        "failures": failures,
+        "scope": {"years": years, "station_ids": station_ids},
+        "aqi_years": [FIRST_HOURLY_AQI_YEAR, datetime.now().year],
+    }
+    manifest_path = MANIFESTS / f"{kind}.json"
+    if not failures or not manifest_path.exists():
+        write_json(manifest_path, manifest)
+    if failures:
+        raise RuntimeError(f"{len(failures)} stations failed; rerun fetch.py before parsing")
+    return manifest
 
-    return stations
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Fetch CPCB air quality data")
-    parser.add_argument("--year", type=str, help="Year to fetch (e.g., '2024'). Default: all years")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-type", choices=[*DATASETS, "all"], default="raw")
     parser.add_argument(
-        "--data-type",
-        type=str,
-        choices=["raw", "aqi"],
-        default="raw",
-        help="Data type: 'raw' (15-min) or 'aqi' (daily). Default: raw",
+        "--year", type=int, action="append", help="Repeat to select years; default: all available"
     )
+    parser.add_argument("--station", action="append", help="Repeat to select station IDs")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--refresh", action="store_true", help="Redownload all selected files")
+    parser.add_argument("--refresh-year", type=int, action="append", default=[])
     args = parser.parse_args()
-
+    if args.workers < 1:
+        parser.error("Workers must be positive")
+    if args.data_type != "all" and DATASETS[args.data_type].layout == "monthly-aqi":
+        if args.year and min(args.year) < FIRST_HOURLY_AQI_YEAR:
+            parser.error(f"Hourly AQI starts at {FIRST_HOURLY_AQI_YEAR}")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     client = CPCBClient()
     try:
-        stations_data = client.fetch_stations_list()
-    except Exception:
-        logger.error("Aborting due to station list fetch failure")
-        sys.exit(1)
-
-    stations = iter_all_stations(stations_data)
-    config = DATA_TYPE_CONFIGS[args.data_type]
-    data_label = "AQI" if args.data_type == "aqi" else "raw measurement"
-
-    logger.info(
-        "Processing %d stations (year: %s, type: %s)",
-        len(stations),
-        args.year or "all",
-        data_label,
-    )
-
-    total_attempted = total_downloaded = 0
-    start_time = time.time()
-
-    for idx, station in enumerate(stations, start=1):
-        station_id = station["station_id"]
-        logger.info(
-            "[%d/%d] %s (%s) - %s, %s",
-            idx,
-            len(stations),
-            station_id,
-            station["station_name"],
-            station.get("city", ""),
-            station.get("state", ""),
-        )
-
-        entries = client.fetch_station_file_list(
-            station_id,
-            station["station_name"],
-            config,
-            state=station.get("state", ""),
-            city=station.get("city", ""),
-        )
-
-        if not entries:
-            logger.info("No entries found for %s", station_id)
-            continue
-
-        # Filter by year if specified
-        if args.year:
-            entries = [e for e in entries if str(e.get("year", "")) == str(args.year)]
-            if not entries:
-                logger.info("No entries for %s in year %s", station_id, args.year)
+        stations = client.stations()
+    finally:
+        client.close()
+    for kind in DATASETS if args.data_type == "all" else [args.data_type]:
+        years = sorted(set(args.year)) if args.year else None
+        dataset = DATASETS[kind]
+        if dataset.layout == "monthly-aqi" and years:
+            years = [year for year in years if year >= FIRST_HOURLY_AQI_YEAR]
+            if not years:
                 continue
-
-        logger.info("Found %d entries for %s", len(entries), station_id)
-        attempted, downloaded = client.download_entries_to_zip(entries, station_id, config)
-        total_attempted += attempted
-        total_downloaded += downloaded
-
-        # Progress summary every 20 stations
-        if idx % 20 == 0:
-            elapsed = time.time() - start_time
-            rate = total_attempted / elapsed if elapsed > 0 else 0.0
-            logger.info(
-                "Progress: %d/%d stations, %d/%d files (%.2f files/sec)",
-                idx,
-                len(stations),
-                total_downloaded,
-                total_attempted,
-                rate,
-            )
-
-    elapsed = time.time() - start_time
-    logger.info("Done. Downloaded %d/%d files in %.1f seconds", total_downloaded, total_attempted, elapsed)
+        fetch_dataset(
+            city_locations(stations) if dataset.is_city else stations,
+            kind, years, args.station, args.workers, args.refresh, args.refresh_year
+        )
 
 
 if __name__ == "__main__":

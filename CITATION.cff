@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this dataset, please cite it as below."
+type: dataset
+authors:
+  - family-names: "Matthew"
+    given-names: "Vivek"
+    orcid: "https://orcid.org/0009-0003-2627-7788"
+title: "India CPCB Air Quality"
+version: "2026.12.18"
+date-released: 2026-12-18
+license: ODbL-1.0
+repository-code: "https://github.com/Vonter/india-cpcb-aqi"
+url: "https://github.com/Vonter/india-cpcb-aqi"
+preferred-citation:
+  type: data
+  authors:
+    - family-names: "Matthew"
+      given-names: "Vivek"
+      orcid: "https://orcid.org/0009-0003-2627-7788"
+  title: "Dataset of air quality measurements and Air Quality Index reports for India."
+  version: "2026.12.18"
+  date-published: 2026-12-18
+  url: "https://github.com/Vonter/india-cpcb-aqi"

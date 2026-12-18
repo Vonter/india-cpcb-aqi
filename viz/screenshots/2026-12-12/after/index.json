@@ -1,0 +1,80 @@
+{
+	"captured": "2026-12-12T03:56:52.047Z",
+	"commit": "3d9f3e7686a2e7dad1a9a851ba418883a8fde898",
+	"phase": "after",
+	"captures": [
+		{
+			"file": "state-desktop.png",
+			"url": "http://localhost:5173/",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "city-desktop.png",
+			"url": "http://localhost:5173/city?state=Delhi",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "station-desktop.png",
+			"url": "http://localhost:5173/station?state=Delhi",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "month-desktop.png",
+			"url": "http://localhost:5173/month?state=Delhi&start=2026-01-01&end=2026-11-30",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "compare-desktop.png",
+			"url": "http://localhost:5173/compare?by=state&state=Delhi&state=Maharashtra&state=Karnataka",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "pollutant-desktop.png",
+			"url": "http://localhost:5173/station?state=Delhi&metric=PM2.5",
+			"viewport": {
+				"width": 1440,
+				"height": 1000
+			},
+			"overflow": false
+		},
+		{
+			"file": "state-mobile.png",
+			"url": "http://localhost:5173/",
+			"viewport": {
+				"width": 390,
+				"height": 844
+			},
+			"overflow": false
+		},
+		{
+			"file": "compare-mobile.png",
+			"url": "http://localhost:5173/compare?by=state&state=Delhi&state=Maharashtra&state=Karnataka",
+			"viewport": {
+				"width": 390,
+				"height": 844
+			},
+			"overflow": false
+		}
+	],
+	"errors": []
+}

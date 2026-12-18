@@ -1,29 +1,30 @@
 # india-cpcb-aqi
 
-Dataset of 15-minutely air quality and hourly AQI measurements in India. Sourced from the [Central Pollution Control Board (CPCB) Data Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/caaqm-data-repository) and [Central Pollution Control Board (CPCB) AQI Repository](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/aqi-repository).
+Dataset of air quality in India, including 15-minute, hourly, 8-hour and 24-hour station measurements and hourly and daily 4 p.m. AQI reports for stations and cities, from 2009 onwards. Sourced from [Central Pollution Control Board (CPCB) Data Repository](https://airquality.cpcb.gov.in/ccr/repository/data) and [CPCB AQI Repository](https://airquality.cpcb.gov.in/ccr/repository/aqi).
 
-Explore a subset of the 15-minutely, station-level air quality measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Flatest-air-quality.parquet).
+Visualize and filter the data [here](https://india-cpcb-aqi.pages.dev/)
 
-Explore the hourly, station-level AQI measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Fcpcb-aqi.parquet).
+View a raw sample of the 15-minute interval, station-level air quality measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Flatest-air-quality.parquet).
+
+View a raw sample of the hourly, station-level AQI measurements dataset [here](https://hyparam.github.io/demos/hyparquet/?key=https%3A%2F%2Fraw.githubusercontent.com%2FVonter%2Findia-cpcb-aqi%2Fmain%2Fdata%2Fcpcb-aqi.parquet).
+
+*Note: The CPCB portal was revamped in 2026. The data reported on the portal changed as part of the revamp. To view the last snapshot of the dataset fetched from the old portal, view the repository state at the [a58f47](https://github.com/Vonter/india-cpcb-aqi/tree/a58f47848e678c7cea58a69758343d08d0b49915) commit.*
 
 ## Data
 
-* The data for 15-minute interval, station-level air quality measurements is available as Parquet and compressed CSV files on the [Releases](https://github.com/Vonter/india-cpcb-aqi/releases) page.
-* [cpcb-aqi.csv.gz](data/cpcb-aqi.csv.gz): Hourly, station-level AQI measurements, as compressed CSV file.
-* [cpcb-aqi.parquet](data/cpcb-aqi.parquet): Hourly, station-level AQI measurements, as Parquet file.
+Download the dataset files from the [latest GitHub release](https://github.com/Vonter/india-cpcb-aqi/releases/latest).
 
-For more details, refer to the [DATA.md](DATA.md).
+See [DATA.md](DATA.md) for the dataset download details, data dictionary and further information.
 
 ## Visualizations
 
-#### AQI at IGI Airport, Delhi
-
-![](viz/igi.png)
+The source code for the [data explorer and dataset visualization tool](https://india-cpcb-aqi.pages.dev/) is in the [viz/](viz/) directory.
 
 ## Scripts
 
-- [fetch.py](fetch.py) Fetches the CSV files containing 15-minutely air quality data and hourly AQI data
-- [parse.py](parse.py): Parses the CSV files to generate the Parquet and compressed CSV dataset
+- [fetch.py](fetch.py): Download station measurements and station and city AQI workbooks.
+- [parse.py](parse.py): Export Parquet and compressed CSV datasets.
+- [common.py](common.py): Shared metadata, configuration and cache helpers.
 
 ## License
 
@@ -44,24 +45,20 @@ As long as you:
 
 ## Generating
 
-Ensure that `python` and the required dependencies in `requirements.txt` are installed.
+Install Python 3.11+ and the dependencies in `requirements.txt` (or run with `uv run`).
 
+```sh
+# Fetch the data files
+python fetch.py --data-type all
+
+# Parse the data files
+python parse.py --data-type all
 ```
-# Fetch the CSV files
-python fetch.py
-
-# Parse the CSV files
-python parse.py
-```
-
-## TODO
-
-- Interactive visualization website
 
 ## Credits
 
-- [CPCB](https://airquality.cpcb.gov.in/ccr/#/caaqm-dashboard-all/caaqm-landing/aqi-repository)
+- [CPCB](https://airquality.cpcb.gov.in/ccr/repository/aqi)
 
 ## AI Declaration
 
-Components of this repository, including code and documentation, were written with assistance from Claude AI.
+Components of this repository, including code and documentation, were written with assistance from AI.

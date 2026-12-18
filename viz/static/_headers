@@ -1,0 +1,8 @@
+/data/daily/*
+  Cache-Control: public, max-age=31536000, immutable
+/data/hourly/*
+  Cache-Control: public, max-age=31536000, immutable
+/data/national/*
+  Cache-Control: public, max-age=31536000, immutable
+/data/manifest.json
+  Cache-Control: public, max-age=0, must-revalidate
